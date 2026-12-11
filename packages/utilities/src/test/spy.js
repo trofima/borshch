@@ -1,4 +1,4 @@
-import hash from 'object-hash'
+import deepEqual from 'deep-eql'
 import {Deferred} from '../events/deferred.js'
 
 class ExtensibleFunction extends Function {
@@ -12,8 +12,8 @@ class FunctionSpyContext {
   callCount = 0
   returnValue = undefined
   error = undefined
-  forArgumentsToReturnValue = new Map()
-  forOneOfArgumentsToReturnValue = new Map()
+  argumentsStubs = []
+  argumentAtIndexStubs = []
 
   addCall(args) {
     this.callCount++
@@ -70,18 +70,16 @@ class BaseFunctionSpy extends ExtensibleFunction {
   }
 
   for(...args) {
-    const argumentsHash = hash(args)
-    this.#context.forArgumentsToReturnValue.set(argumentsHash, undefined)
+    const stub = findOrAddStub(this.#context.argumentsStubs, args)
     return {
-      returns: (value) => this.#context.forArgumentsToReturnValue.set(argumentsHash, value),
+      returns: (value) => (stub.value = value),
     }
   }
 
   forArg(index, value) {
-    const argumentsHash = hash([index, value])
-    this.#context.forOneOfArgumentsToReturnValue.set(argumentsHash, undefined)
+    const stub = findOrAddStub(this.#context.argumentAtIndexStubs, [index, value])
     return {
-      returns: (returnValue) => this.#context.forOneOfArgumentsToReturnValue.set(argumentsHash, returnValue)
+      returns: (returnValue) => (stub.value = returnValue),
     }
   }
 
@@ -153,14 +151,41 @@ export class AsyncFunctionSpy extends BaseFunctionSpy {
 
 const execute = (context, args, fake) => {
   const fakeResult = fake?.(...args)
-  return context.forArgumentsToReturnValue.get(hash(args))
+  return getReturnValueForArgsPrefix(context, args)
     ?? getReturnValueForOneOfArgs(context, args)
     ?? context.returnValue
     ?? fakeResult
 }
 
+// stubbing the same arguments again replaces the stubbed value
+const findOrAddStub = (stubs, key) => {
+  const existing = stubs.find(stub => deepEqual(stub.key, key))
+  if (existing) return existing
+  const stub = {key, value: undefined}
+  stubs.push(stub)
+  return stub
+}
+
+// the longest stubbed arguments the call starts with win, so an exact match beats a shorter one;
+// no stubbed arguments match only a call without arguments, so for() is not a catch-all
+const getReturnValueForArgsPrefix = (context, args) => {
+  let longest
+  for (const stub of context.argumentsStubs)
+    if (stub.value !== undefined && stub.value !== null
+      && (!longest || stub.key.length > longest.key.length)
+      && callStartsWith(args, stub.key))
+      longest = stub
+  return longest?.value
+}
+
+const callStartsWith = (args, stubbedArgs) =>
+  stubbedArgs.length <= args.length
+  && (stubbedArgs.length > 0 || args.length === 0)
+  && stubbedArgs.every((stubbedArg, index) => deepEqual(stubbedArg, args[index]))
+
 const getReturnValueForOneOfArgs = (context, args) => {
-  for (const [index, arg] of args.entries())
-    if (context.forOneOfArgumentsToReturnValue.has(hash([index, arg])))
-      return context.forOneOfArgumentsToReturnValue.get(hash([index, arg]))
+  for (const [index, arg] of args.entries()) {
+    const stub = context.argumentAtIndexStubs.find(stub => deepEqual(stub.key, [index, arg]))
+    if (stub) return stub.value
+  }
 }

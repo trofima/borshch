@@ -1,7 +1,7 @@
 {
   "name": "@borshch/utilities",
   "description": "Borshch utilities",
-  "version": "4.1.0",
+  "version": "4.2.0",
   "author": "trofima",
   "license": "ISC",
   "type": "module",
@@ -64,6 +64,6 @@
     "typescript": "^6.0.2"
   },
   "dependencies": {
-    "object-hash": "^3.0.0"
+    "deep-eql": "^5.0.2"
   }
 }
