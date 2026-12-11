@@ -1,0 +1,58 @@
+name: Publish packages
+
+# Publishes every workspace package whose package.json version is not on npm yet.
+# Bump a version and push to main: this job tests and publishes that package.
+#
+# Auth is npm trusted publishing (GitHub OIDC), with no token secret. Each package
+# needs a trusted publisher on npmjs.com for this repo and this workflow file.
+# Provenance is generated automatically.
+on:
+  push:
+    branches: [main]
+    paths: ['packages/*/package.json']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write # OIDC token for trusted publishing
+
+concurrency:
+  group: publish
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+
+      - name: Install npm with trusted publishing (>= 11.5.1)
+        run: npm install -g npm@11
+
+      - run: npm ci
+
+      - name: Publish unpublished versions
+        run: |
+          set -euo pipefail
+          for manifest in packages/*/package.json; do
+            dir=$(dirname "$manifest")
+            name=$(node -p "require('./$manifest').name")
+            version=$(node -p "require('./$manifest').version")
+
+            if [ "$(node -p "Boolean(require('./$manifest').private)")" = true ]; then
+              continue
+            fi
+            if npm view "$name@$version" version > /dev/null 2>&1; then
+              echo "$name@$version is already published"
+              continue
+            fi
+
+            echo "::group::Test and publish $name@$version"
+            npm test -w "$dir"
+            npm publish -w "$dir" # prepublishOnly runs the build
+            echo "::endgroup::"
+          done
