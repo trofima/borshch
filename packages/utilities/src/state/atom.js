@@ -13,9 +13,9 @@ export class Atom {
     return atom.reset()
   }
 
-  static get(atom, getFromValue = (value) => value) {
+  static get(atom, getFromValue = (value) => value, ...args) {
     assertAtom(atom, 'Atom.get can get value only from atoms')
-    return atom.get(getFromValue)
+    return atom.get(getFromValue, ...args)
   }
 
   static at(atom, index) {
@@ -65,12 +65,11 @@ export class Atom {
     return this.get()
   }
 
-  // TODO: get(getFromValue?) - convenience getter function from value
-  get = (getFromValue = (value) => value) => {
+  get = (getFromValue = (value) => value, ...args) => {
     const value = this.#history
       ? this.#getFromHistory()
       : this.#value
-    return getFromValue(value)
+    return getFromValue(value, ...args)
   }
 
   at = (index) => {

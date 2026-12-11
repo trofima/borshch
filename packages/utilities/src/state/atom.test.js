@@ -63,6 +63,26 @@ suite('Atom', () => {
       assert.deepEqual(atom.get(getFirstChar), 'v')
     })
 
+    test('pass additional arguments to a selector function', async () => {
+      const atom = new Atom({items: ['a', 'b', 'c']})
+      const getItem = (value, index) => value.items[index]
+      const getSlice = (value, start, end) => value.items.slice(start, end)
+
+      assert.deepEqual(atom.get(getItem, 1), 'b')
+      assert.deepEqual(atom.get(getSlice, 0, 2), ['a', 'b'])
+      assert.deepEqual(atom.get(getSlice, 1), ['b', 'c'])
+    })
+
+    test('pass additional arguments to a selector function when history is enabled', async () => {
+      const atom = new Atom({items: ['a', 'b', 'c']}, {withHistory: true})
+      const getItem = (value, index) => value.items[index]
+      atom.update(() => ({items: ['x', 'y', 'z']}))
+
+      assert.deepEqual(atom.get(getItem, 2), 'z')
+      atom.undo()
+      assert.deepEqual(atom.get(getItem, 2), 'c')
+    })
+
     test('get state by index', async () => {
       const atom = new Atom('initial value', {withHistory: true})
       atom.update(() => 'value 1')
@@ -337,6 +357,7 @@ suite('Atom', () => {
       assert.throw(() => Atom.get(''), 'Atom.get can get value only from atoms. Got \'String\' instead')
       assert.deepEqual(Atom.get(atom), {prop: 'value'})
       assert.deepEqual(Atom.get(atom, (value) => value.prop), 'value')
+      assert.deepEqual(Atom.get(atom, (value, suffix) => value.prop + suffix, '!'), 'value!')
       assert.throw(() => Atom.at('', 0), 'Atom.at can get value by index only from atoms. Got \'String\' instead')
       assert.deepEqual(Atom.at(atom, 0), {prop: 'initial value'})
 
