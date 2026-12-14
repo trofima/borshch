@@ -14,7 +14,26 @@ npm i @borshch/utilities
 
 ### Atom
 State holder. Applies supplied function to current value and uses its result as new value (idea borrowed from Clojure Atom)<br>
-Usage [examples](https://github.com/trofima/borshch/blob/main/packages/utilities/src/atom.test.js)
+Usage [examples](https://github.com/trofima/borshch/blob/main/packages/utilities/src/state/atom.test.js)
+
+#### `atom.view(map?)`
+Read-only view of the atom's state, or of a value derived from it. Hand it out where readers must not write.
+```js
+const atom = Atom.of({items: ['a', 'b']})
+const count = atom.view((state) => state.items.length) // or Atom.view(atom, map)
+
+count.get()                             // 2
+count.get((n, extra) => n + extra, 1)   // 3: selector and arguments, like atom.get
+const unsubscribe = count.subscribe((derived, previousDerived) => {})
+count.unsubscribe(subscriber)           // or unsubscribe()
+```
+- Without `map`, the view's value is the atom's state itself. In history mode it is the value at the current cursor, as `atom.get()` returns.
+- A view exposes only `get`, `subscribe` and `unsubscribe`.
+- The derived value is cached by the identity (`===`) of the atom's state: `get()` returns the same object until the state changes, so the view works with React's `useSyncExternalStore`. `reset` and `init` change the state without notifying, and `get()` picks that up too.
+- Subscribers are called with `(derived, previousDerived)` whenever the atom notifies (`update`, `undo`, `redo`), even if the derived value is equal. `derived` is the object `get()` returns right after.
+- The same function subscribes once. Unsubscribing an unknown function does nothing.
+- A view subscribes to the atom only while it has subscribers of its own, so a view without subscribers holds nothing in the atom.
+- Errors thrown by `map` or a selector propagate to the caller.
 
 ### Deferred
 Creates deferred promise that you can manually control resolution and rejection<br>

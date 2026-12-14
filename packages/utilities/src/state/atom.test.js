@@ -330,6 +330,288 @@ suite('Atom', () => {
     })
   })
 
+  suite('view', () => {
+    test('get derived value', () => {
+      const atom = new Atom({items: ['a', 'b']})
+      const view = atom.view((value) => value.items)
+
+      assert.deepEqual(view.get(), ['a', 'b'])
+
+      atom.update(() => ({items: ['c']}))
+
+      assert.deepEqual(view.get(), ['c'])
+    })
+
+    test('get state itself without a map', () => {
+      const state = {prop: 'value'}
+      const atom = new Atom(state)
+
+      assert.equal(atom.view().get(), atom.get())
+    })
+
+    test('get derived value at the history cursor', () => {
+      const atom = new Atom(1, {withHistory: true})
+      const view = atom.view((value) => value * 10)
+      atom.update(() => 2)
+      atom.update(() => 3)
+
+      atom.undo()
+      assert.equal(view.get(), 20)
+
+      atom.undo()
+      assert.equal(view.get(), 10)
+
+      atom.redo()
+      assert.equal(view.get(), 20)
+    })
+
+    test('get value from derived value using a selector function with arguments', () => {
+      const atom = new Atom({items: ['a', 'b', 'c']})
+      const view = atom.view((value) => value.items)
+
+      assert.equal(view.get((items) => items.length), 3)
+      assert.equal(view.get((items, index) => items[index], 1), 'b')
+      assert.deepEqual(view.get((items, start, end) => items.slice(start, end), 0, 2), ['a', 'b'])
+    })
+
+    test('return the same derived object until the state changes', () => {
+      const atom = new Atom({items: ['a']})
+      const map = new FunctionSpy((value) => ({count: value.items.length}))
+      const view = atom.view(map)
+
+      const derived = view.get()
+      assert.equal(view.get(), derived)
+      assert.equal(view.get(), derived)
+      assert.equal(map.callCount, 1)
+
+      atom.update((value) => ({items: [...value.items, 'b']}))
+      const nextDerived = view.get()
+
+      assert.notEqual(nextDerived, derived)
+      assert.deepEqual(nextDerived, {count: 2})
+      assert.equal(view.get(), nextDerived)
+      assert.equal(map.callCount, 2)
+    })
+
+    test('recompute derived value after a change without notification', () => {
+      const atom = new Atom({items: ['a']})
+      const subscriber = new FunctionSpy()
+      const view = atom.view((value) => ({count: value.items.length}))
+      view.subscribe(subscriber)
+      atom.update(() => ({items: ['a', 'b']}))
+      assert.deepEqual(view.get(), {count: 2})
+
+      atom.reset()
+
+      assert.equal(subscriber.callCount, 1)
+      assert.deepEqual(view.get(), {count: 1})
+    })
+
+    test('recompute derived value after initialization', () => {
+      const atom = new Atom()
+      const view = atom.view((value) => ({value}))
+      assert.deepEqual(view.get(), {value: undefined})
+
+      atom.init('initial value')
+
+      assert.deepEqual(view.get(), {value: 'initial value'})
+    })
+
+    test('notify subscribers with derived and previous derived values', () => {
+      const atom = new Atom({items: ['a']})
+      const view = atom.view((value) => ({count: value.items.length}))
+      const subscriber = new FunctionSpy()
+      view.subscribe(subscriber)
+      const initialDerived = view.get()
+
+      atom.update(() => ({items: ['a', 'b']}))
+
+      const [derived, previousDerived] = subscriber.theOnlyCall
+      assert.deepEqual(derived, {count: 2})
+      assert.equal(previousDerived, initialDerived)
+      assert.equal(view.get(), derived)
+    })
+
+    test('derived value is the one get returns at notification time', () => {
+      const atom = new Atom({items: ['a']})
+      const view = atom.view((value) => ({count: value.items.length}))
+      const gotValues = []
+      view.subscribe((derived) => gotValues.push([derived, view.get()]))
+
+      atom.update(() => ({items: ['a', 'b']}))
+
+      const [[derived, got]] = gotValues
+      assert.equal(got, derived)
+    })
+
+    test('notify subscribers on every notification, even when derived values are equal', () => {
+      const atom = new Atom({prop: 'value', other: 1})
+      const view = atom.view((value) => value.prop)
+      const subscriber = new FunctionSpy()
+      view.subscribe(subscriber)
+
+      atom.update((value) => ({...value, other: 2}))
+
+      assert.deepEqual(subscriber.theOnlyCall, ['value', 'value'])
+    })
+
+    test('notify subscribers on undo and redo', () => {
+      const atom = new Atom('initial value', {withHistory: true})
+      const view = atom.view((value) => value.toUpperCase())
+      const subscriber = new FunctionSpy()
+      atom.update(() => 'updated value')
+      view.subscribe(subscriber)
+
+      atom.undo()
+      assert.deepEqual(subscriber.lastCall, ['INITIAL VALUE', 'UPDATED VALUE'])
+      assert.equal(view.get(), 'INITIAL VALUE')
+
+      atom.redo()
+      assert.deepEqual(subscriber.lastCall, ['UPDATED VALUE', 'INITIAL VALUE'])
+      assert.equal(view.get(), 'UPDATED VALUE')
+      assert.equal(subscriber.callCount, 2)
+    })
+
+    test('previous derived value is derived from the previous state after a change without notification', () => {
+      const atom = new Atom('initial value')
+      const view = atom.view((value) => value.toUpperCase())
+      const subscriber = new FunctionSpy()
+      view.subscribe(subscriber)
+      atom.update(() => 'updated value')
+      view.get()
+      atom.reset()
+
+      atom.update(() => 'another value')
+
+      assert.deepEqual(subscriber.lastCall, ['ANOTHER VALUE', 'INITIAL VALUE'])
+    })
+
+    test('subscribe the same subscriber only once', () => {
+      const atom = new Atom(1)
+      const view = atom.view()
+      const subscriber = new FunctionSpy()
+      view.subscribe(subscriber)
+      view.subscribe(subscriber)
+
+      atom.update(() => 2)
+
+      assert.equal(subscriber.callCount, 1)
+    })
+
+    test('unsubscribe in both ways, keeping other subscribers', () => {
+      const atom = new Atom(1)
+      const view = atom.view()
+      const subscriber1 = new FunctionSpy()
+      const subscriber2 = new FunctionSpy()
+      const subscriber3 = new FunctionSpy()
+      view.subscribe(subscriber1)
+      const unsubscribe2 = view.subscribe(subscriber2)
+      view.subscribe(subscriber3)
+
+      view.unsubscribe(subscriber1)
+      unsubscribe2()
+      atom.update(() => 2)
+
+      assert.equal(subscriber1.callCount, 0)
+      assert.equal(subscriber2.callCount, 0)
+      assert.deepEqual(subscriber3.theOnlyCall, [2, 1])
+    })
+
+    test('unsubscribing from one view keeps other views of the same atom notifying', () => {
+      const atom = new Atom(1)
+      const view1 = atom.view()
+      const view2 = atom.view((value) => value * 10)
+      const subscriber = new FunctionSpy()
+      const atomSubscriber = new FunctionSpy()
+      view1.subscribe(subscriber)
+      view2.subscribe(subscriber)
+      atom.subscribe(atomSubscriber)
+
+      view1.unsubscribe(subscriber)
+      atom.update(() => 2)
+
+      assert.deepEqual(subscriber.theOnlyCall, [20, 10])
+      assert.deepEqual(atomSubscriber.theOnlyCall, [2, 1])
+    })
+
+    test('unsubscribing an unknown subscriber does nothing', () => {
+      const atom = new Atom(1)
+      const view = atom.view()
+      const subscriber = new FunctionSpy()
+      view.subscribe(subscriber)
+
+      assert.doesNotThrow(() => view.unsubscribe(() => {}))
+      assert.doesNotThrow(() => view.unsubscribe(subscriber))
+      assert.doesNotThrow(() => view.unsubscribe(subscriber))
+
+      const anotherView = atom.view()
+      assert.doesNotThrow(() => anotherView.unsubscribe(subscriber))
+    })
+
+    test('expose only get, subscribe and unsubscribe', () => {
+      const view = new Atom(1, {withHistory: true}).view()
+
+      assert.sameMembers(Object.keys(view), ['get', 'subscribe', 'unsubscribe'])
+      for (const method of ['update', 'init', 'reset', 'undo', 'redo', 'at', 'view'])
+        assert.notProperty(view, method)
+    })
+
+    test('keep no subscription to the atom without view subscribers', () => {
+      const atom = new Atom(1)
+      const atomSubscribers = new Set()
+      const {subscribe, unsubscribe} = atom
+      atom.subscribe = (subscriber) => {
+        atomSubscribers.add(subscriber)
+        return subscribe(subscriber)
+      }
+      atom.unsubscribe = (subscriber) => {
+        atomSubscribers.delete(subscriber)
+        return unsubscribe(subscriber)
+      }
+      const map = new FunctionSpy((value) => value)
+      const view = atom.view(map)
+      const subscriber1 = new FunctionSpy()
+      const subscriber2 = new FunctionSpy()
+
+      const unsubscribe1 = view.subscribe(subscriber1)
+      view.subscribe(subscriber2)
+      assert.equal(atomSubscribers.size, 1)
+
+      unsubscribe1()
+      assert.equal(atomSubscribers.size, 1)
+      view.unsubscribe(subscriber2)
+      assert.equal(atomSubscribers.size, 0)
+
+      const mapCallCount = map.callCount
+      atom.update(() => 2)
+      assert.equal(map.callCount, mapCallCount)
+      assert.equal(subscriber1.callCount, 0)
+      assert.equal(subscriber2.callCount, 0)
+
+      view.subscribe(subscriber1)
+      atom.update(() => 3)
+      assert.deepEqual(subscriber1.theOnlyCall, [3, 2])
+    })
+
+    test('propagate map errors', () => {
+      const atom = new Atom(1)
+      const view = atom.view((value) => {
+        if (value > 1) throw new Error('map failed')
+        return value
+      })
+      view.subscribe(() => {})
+
+      assert.throws(() => atom.update(() => 2), Error, 'map failed')
+      assert.throws(() => view.get(), Error, 'map failed')
+    })
+
+    test('propagate selector errors', () => {
+      const view = new Atom(1).view()
+
+      assert.throws(() => view.get(() => {throw new Error('selector failed')}), Error, 'selector failed')
+    })
+  })
+
   suite('static interface', () => {
     test('static interface usage', async () => {
       const atom = Atom.of(undefined, {withHistory: true})
@@ -373,6 +655,10 @@ suite('Atom', () => {
       assert.throw(() => Atom.unsubscribe({}), 'Atom.unsubscribe can unsubscribe only from atoms. Got \'Object\' instead')
       assert.deepEqual(subscriber1.lastCall, [{prop: 'another value'}, {prop: 'value'}])
       assert.deepEqual(subscriber2.lastCall, [{prop: 'another value'}, {prop: 'value'}])
+
+      const view = Atom.view(atom, (value) => value.irrelevant)
+      assert.throw(() => Atom.view({}), 'Atom.view can view only atoms. Got \'Object\' instead')
+      assert.deepEqual(view.get(), 'irrelevant')
     })
   })
 

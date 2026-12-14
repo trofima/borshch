@@ -48,6 +48,11 @@ export class Atom {
     return atom.unsubscribe(subscriber)
   }
 
+  static view(atom, map) {
+    assertAtom(atom, 'Atom.view can view only atoms')
+    return atom.view(map)
+  }
+
   constructor(initialValue, {withHistory = false} = {}) {
     this.#initialize(initialValue)
     if (withHistory) this.#initializeHistory()
@@ -110,6 +115,10 @@ export class Atom {
     this.#subscribers.delete(subscriber)
   }
 
+  view = (map = (value) => value) => {
+    return new AtomView(this, map)
+  }
+
   #initialValue
   #value
   #history
@@ -156,6 +165,57 @@ export class Atom {
     this.#value = nextValue
     for (const subscriber of this.#subscribers) subscriber(nextValue, previousValue)
     return nextValue
+  }
+}
+
+// Read-only view of an atom: exposes only get, subscribe and unsubscribe.
+// The derived value is cached by the identity of the atom's value, and the view
+// subscribes to the atom only while it has subscribers of its own.
+class AtomView {
+  constructor(atom, map) {
+    this.#atom = atom
+    this.#map = map
+  }
+
+  get = (getFromValue = (value) => value, ...args) => {
+    return getFromValue(this.#derive(this.#atom.get()), ...args)
+  }
+
+  subscribe = (subscriber) => {
+    this.#subscribers.add(subscriber)
+    if (this.#subscribers.size === 1) this.#atom.subscribe(this.#notify)
+    return () => this.unsubscribe(subscriber)
+  }
+
+  unsubscribe = (subscriber) => {
+    if (!this.#subscribers.delete(subscriber)) return
+    if (this.#subscribers.size === 0) this.#atom.unsubscribe(this.#notify)
+  }
+
+  #atom
+  #map
+  #subscribers = new Set()
+  #hasCache = false
+  #cachedValue
+  #cachedDerived
+
+  // Checked on every call, not only on notification: init and reset change
+  // the atom's value without notifying subscribers.
+  #derive = (value) => {
+    if (this.#hasCache && this.#cachedValue === value) return this.#cachedDerived
+    const derived = this.#map(value)
+    this.#cachedValue = value
+    this.#cachedDerived = derived
+    this.#hasCache = true
+    return derived
+  }
+
+  #notify = (nextValue, previousValue) => {
+    const previousDerived = this.#hasCache && this.#cachedValue === previousValue
+      ? this.#cachedDerived
+      : this.#map(previousValue)
+    const derived = this.#derive(nextValue)
+    for (const subscriber of this.#subscribers) subscriber(derived, previousDerived)
   }
 }
 
